@@ -16,7 +16,7 @@ for all your Docker hosts in one page. Portainer stacks work out of the box.
 
 - 📊 **Live resources per stack**: CPU (share of the host), memory (without page cache, like `docker stats`), network and disk I/O rates, summed over the stack's containers.
 - 📈 **Last hour of history**: sparklines for every host and stack, kept in memory. No database.
-- 🖥️ **Multiple hosts, one page**: every host runs its own StackPulse; one instance lists the others in `PEERS`.
+- 🖥️ **Multiple hosts, one page**: every host runs its own StackPulse; one instance finds the others on your LAN (`DISCOVER`) or lists them in `PEERS`.
 - 💽 **Disk space per stack**: images, container writable layers, named volumes and (optionally) bind mounts.
 - 🧹 **Cleanup candidates**: unused images, orphan volumes and build cache, with the reclaimable total.
 - 🔍 **Drill down**: click a stack to see each container, image, volume and bind mount.
@@ -43,19 +43,35 @@ docker compose up -d
 
 ### Several hosts
 
-1. Deploy the same `compose.yaml` on **every** Docker host.
-2. On the host whose page you want to use as overview, set `PEERS` to the other instances:
+1. Deploy the same `compose.yaml` on **every** Docker host. Nothing to configure on them.
+2. On the host whose page you want to use as overview, set `DISCOVER` to your LAN:
 
    ```yaml
    environment:
-     NODE_NAME: vm100
-     PEERS: vm200=http://192.168.1.50:8095,nas=http://192.168.1.150:8095
+     DISCOVER: 192.168.1.0/24
    ```
 
-3. Open the overview host: every host gets a card at the top; click one to see its stacks.
+3. Open the overview host: within a few seconds every other StackPulse gets a card at the top;
+   click one to see its stacks. Hosts added later are found by the next scan (every 5 minutes).
+
+The overview probes port `8095` on every address of `DISCOVER` and keeps the instances that answer
+`/api/ping` as StackPulse. It is a plain TCP scan, so it works from a normal bridge network: no
+`network_mode: host`, broadcast or mDNS. It skips itself and the instances already in `PEERS`.
+A host is recognised by its Docker engine ID, so it keeps its card if its address changes.
+Cards are named after `NODE_NAME` or the Docker host name; two hosts with the same name get the address appended.
+
+To list hosts explicitly instead (other subnets, other ports, fixed names), use `PEERS`; the two can be combined:
+
+```yaml
+environment:
+  NODE_NAME: vm100
+  PEERS: vm200=http://192.168.1.50:8095,nas=http://192.168.1.150:8095
+```
 
 Each instance collects its own data, so a host keeps working on its own if the overview is down,
-and an unreachable peer is shown as offline instead of breaking the page.
+and an unreachable peer is shown as offline instead of breaking the page. Discovered hosts stay in the
+page while the overview runs; restart it to forget a host you removed. Discovery needs StackPulse 0.2.0
+or later on every host.
 
 ## ⚙️ Configuration
 
@@ -65,6 +81,10 @@ Environment variables of the `stackpulse` service:
 |---|---|---|
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API endpoint. `tcp://socket-proxy:2375` in the provided compose file. |
 | `NODE_NAME` | Docker host name | Name of this host in the page. |
+| `DISCOVER` | *(empty)* | IPv4 subnets or addresses to scan for other StackPulse instances, comma separated (`192.168.1.0/24`). At most 4096 addresses. |
+| `DISCOVER_PORT` | `8095` | Port probed by discovery: the port StackPulse is published on. |
+| `DISCOVER_INTERVAL` | `300` | Seconds between discovery scans (minimum 30). |
+| `DISCOVER_TIMEOUT` | `2` | Seconds to wait for each probed address. |
 | `PEERS` | *(empty)* | Other StackPulse instances, `name=http://host:port`, comma separated. The name is optional. |
 | `STATS_INTERVAL` | `15` | Seconds between live samples (minimum 5). |
 | `HISTORY_MINUTES` | `60` | Minutes of history kept in memory. |
@@ -99,6 +119,8 @@ it starts on. Large trees add time to each disk scan.
   environments (often with passwords) and files.
 - StackPulse itself exposes only names, sizes and usage figures: no environment variables, no files, no actions.
   It has no authentication; keep it on your LAN or behind a reverse proxy with auth.
+- Discovery only reads: it sends `GET /api/ping` to each address of `DISCOVER` and adds whatever answers as
+  StackPulse. Any device on that network could therefore show up as a host card, so scan only networks you trust.
 - Mounting the Docker socket directly (`DOCKER_HOST=unix:///var/run/docker.sock`) works but is not recommended:
   `:ro` on the socket does not make the Docker API read-only.
 
@@ -127,6 +149,7 @@ Good to know:
 | `GET /` | Web page. |
 | `GET /api/overview` | This host plus all peers. `?refresh=1` starts a disk scan of this host. |
 | `GET /api/node` | This host only (what peers fetch). |
+| `GET /api/ping` | Name, version and Docker engine ID of this host (what discovery probes). |
 | `GET /healthz` | `200` when the last samples and disk scan succeeded, `503` otherwise. |
 
 Example: the three stacks using the most memory.

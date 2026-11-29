@@ -270,6 +270,82 @@ class PeersTest(unittest.TestCase):
             srv.server_close()
 
 
+def _fake_instance(addr, port, ping):
+    """A minimal StackPulse peer on addr:port answering /api/ping and /api/node (ping=None: not StackPulse)."""
+
+    class Peer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/api/ping" and ping is not None:
+                body = json.dumps(ping)
+            elif self.path == "/api/node" and ping is not None:
+                body = json.dumps({"name": ping["name"], "id": ping["id"], "ok": True, "stacks": []})
+            else:
+                body = "<html>something else</html>"
+            body = body.encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = HTTPServer((addr, port), Peer)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+class FakeLocal:
+    def __init__(self, node_id, name):
+        self.id, self.name, self.ids = node_id, name, {node_id, "fallback"}
+
+
+class DiscoveryTest(unittest.TestCase):
+    def test_parse_networks(self):
+        nets = stackpulse.parse_networks("192.168.1.0/24, 10.0.0.5")
+        self.assertEqual([str(n) for n in nets], ["192.168.1.0/24", "10.0.0.5/32"])
+        self.assertEqual(len(list(stackpulse.network_hosts(nets))), 255)
+        self.assertEqual(stackpulse.parse_networks("192.168.1.7/24")[0].with_prefixlen, "192.168.1.0/24")
+        self.assertEqual(stackpulse.parse_networks(""), [])
+        for bad in ("192.168.1.0/16", "nas.lan", "fd00::/120"):
+            with self.assertRaises(ValueError):
+                stackpulse.parse_networks(bad)
+
+    def test_finds_instances_skips_self_peers_and_other_services(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.2", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        servers = [
+            _fake_instance("127.0.0.2", port, {"app": "stackpulse", "id": "A", "name": "docker"}),
+            _fake_instance("127.0.0.3", port, {"app": "stackpulse", "id": "B", "name": "docker"}),
+            _fake_instance("127.0.0.4", port, {"app": "stackpulse", "id": "SELF", "name": "hub"}),
+            _fake_instance("127.0.0.5", port, {"app": "stackpulse", "id": "C", "name": "nas"}),
+            _fake_instance("127.0.0.6", port, None),
+        ]
+        try:
+            poller = stackpulse.PeerPoller([("nas", f"http://127.0.0.5:{port}")])
+            poller.poll()  # learns that the static peer "nas" has id C
+            disc = stackpulse.Discoverer(stackpulse.parse_networks("127.0.0.0/29"), poller,
+                                         FakeLocal("SELF", "hub"), port=port, timeout=1)
+            self.assertEqual(sorted(disc.scan()), ["docker", "docker (127.0.0.3)"])
+            self.assertEqual(disc.scan(), [])  # nothing new the second time
+            poller.poll()
+            nodes = {n["name"]: n for n in poller.snapshot()}
+            self.assertEqual(list(nodes), ["nas", "docker", "docker (127.0.0.3)"])
+            self.assertTrue(all(n["reachable"] for n in nodes.values()))
+            self.assertEqual(nodes["docker (127.0.0.3)"]["url"], f"http://127.0.0.3:{port}")
+
+            # the same Docker engine answering from a new address keeps its name
+            self.assertIsNone(poller.add_discovered("A", "docker", f"http://127.0.0.7:{port}"))
+            self.assertIn(("docker", f"http://127.0.0.7:{port}"), poller.peers)
+            self.assertEqual(len(poller.peers), 3)
+        finally:
+            for srv in servers:
+                srv.shutdown()
+                srv.server_close()
+
+
 class DirSizeTest(unittest.TestCase):
     def test_counts_files_once_and_ignores_symlinks(self):
         with tempfile.TemporaryDirectory() as d:
