@@ -57,7 +57,8 @@ docker compose up -d
 The overview probes port `8095` on every address of `DISCOVER` and keeps the instances that answer
 `/api/ping` as StackPulse. It is a plain TCP scan, so it works from a normal bridge network: no
 `network_mode: host`, broadcast or mDNS. It skips itself and the instances already in `PEERS`.
-A host is recognised by its Docker engine ID, so it keeps its card if its address changes.
+A host is recognised by its Docker engine ID and name, so it keeps its card if its address changes;
+VMs cloned from one template (same engine ID) are told apart by their name.
 Cards are named after `NODE_NAME` or the Docker host name; two hosts with the same name get the address appended.
 
 To list hosts explicitly instead (other subnets, other ports, fixed names), use `PEERS`; the two can be combined:

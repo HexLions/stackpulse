@@ -296,8 +296,8 @@ def _fake_instance(addr, port, ping):
 
 
 class FakeLocal:
-    def __init__(self, node_id, name):
-        self.id, self.name, self.ids = node_id, name, {node_id, "fallback"}
+    def __init__(self, node_id, name, instance="self-instance"):
+        self.id, self.name, self.instance, self.ids = node_id, name, instance, {node_id, instance}
 
 
 class DiscoveryTest(unittest.TestCase):
@@ -337,9 +337,30 @@ class DiscoveryTest(unittest.TestCase):
             self.assertEqual(nodes["docker (127.0.0.3)"]["url"], f"http://127.0.0.3:{port}")
 
             # the same Docker engine answering from a new address keeps its name
-            self.assertIsNone(poller.add_discovered("A", "docker", f"http://127.0.0.7:{port}"))
+            self.assertIsNone(poller.add_discovered("A|docker", "docker", f"http://127.0.0.7:{port}"))
             self.assertIn(("docker", f"http://127.0.0.7:{port}"), poller.peers)
             self.assertEqual(len(poller.peers), 3)
+        finally:
+            for srv in servers:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_vms_cloned_from_one_template_share_the_engine_id(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.2", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        same = "CLONED-ENGINE-ID"
+        servers = [
+            _fake_instance("127.0.0.2", port, {"app": "stackpulse", "id": same, "instance": "i-hub", "name": "vm100"}),
+            _fake_instance("127.0.0.3", port, {"app": "stackpulse", "id": same, "instance": "i-200", "name": "vm200"}),
+            _fake_instance("127.0.0.4", port, {"app": "stackpulse", "id": same, "instance": "i-nas", "name": "nas"}),
+        ]
+        try:
+            poller = stackpulse.PeerPoller([])
+            disc = stackpulse.Discoverer(stackpulse.parse_networks("127.0.0.0/29"), poller,
+                                         FakeLocal(same, "vm100", instance="i-hub"), port=port, timeout=1)
+            self.assertEqual(sorted(disc.scan()), ["nas", "vm200"])
         finally:
             for srv in servers:
                 srv.shutdown()

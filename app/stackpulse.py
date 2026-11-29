@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 
 def _env_int(name, default):
@@ -620,7 +620,9 @@ class LocalNode:
     def __init__(self):
         self.disk = DiskScanner()
         self.stats = StatsSampler()
-        self._fallback_id = uuid.uuid4().hex
+        # Unique per process. The Docker engine ID is not enough to recognise ourselves:
+        # VMs cloned from one template share it.
+        self.instance = uuid.uuid4().hex
 
     @property
     def name(self):
@@ -631,26 +633,27 @@ class LocalNode:
 
     @property
     def id(self):
-        """Docker engine ID: stable across restarts. Random per process if /info is denied."""
-        return (self.disk.info or {}).get("ID") or self._fallback_id
+        """Docker engine ID: stable across restarts. The instance id if /info is denied."""
+        return (self.disk.info or {}).get("ID") or self.instance
 
     @property
     def ids(self):
         """Every id this process may have answered with (before and after /info)."""
-        return {self.id, self._fallback_id}
+        return {self.id, self.instance}
 
     def start(self):
         threading.Thread(target=self.disk.loop, daemon=True, name="disk").start()
         threading.Thread(target=self.stats.loop, daemon=True, name="stats").start()
 
     def ping(self):
-        return {"app": "stackpulse", "version": __version__, "id": self.id, "name": self.name}
+        return {"app": "stackpulse", "version": __version__, "id": self.id, "instance": self.instance,
+                "name": self.name}
 
     def payload(self):
         meta = {"error": self.disk.error, "updated": int(self.disk.updated) or None,
                 "duration": self.disk.duration, "refreshing": self.disk.refreshing}
         return {**merge_node(self.name, self.disk.report, self.stats.snapshot(), self.stats.history(), meta),
-                "id": self.id}
+                "id": self.id, "instance": self.instance}
 
 
 # --------------------------------------------------------------------------- peers
@@ -660,7 +663,7 @@ class PeerPoller:
 
     def __init__(self, peers, interval=STATS_INTERVAL):
         self.static = list(peers)
-        self.discovered = {}   # node id -> (name, url)
+        self.discovered = {}   # "engine id|name" -> (name, url)
         self.interval = interval
         self._lock = threading.Lock()
         self.nodes = {name: self._placeholder(name, url) for name, url in peers}
@@ -674,13 +677,17 @@ class PeerPoller:
         with self._lock:
             return self.static + sorted(self.discovered.values())
 
-    def add_discovered(self, node_id, name, url, reserved=()):
-        """Adds (or moves) a discovered instance. Returns its name, or None if already listed."""
+    def add_discovered(self, node_id, name, url, reserved=(), instance=None):
+        """Adds (or moves) a discovered instance. Returns its name, or None if already listed.
+
+        node_id identifies the host across restarts (Docker engine ID plus host name, since
+        cloned VMs share the engine ID); instance identifies the running process.
+        """
         host = urlparse(url).hostname
         with self._lock:
             static_urls = {u for _, u in self.static}
-            static_ids = {self.nodes.get(n, {}).get("id") for n, _ in self.static}
-            if url in static_urls or node_id in static_ids:
+            static_instances = {self.nodes.get(n, {}).get("instance") for n, _ in self.static} - {None}
+            if url in static_urls or (instance and instance in static_instances):
                 return None  # already in PEERS
             for other_id, (_, other_url) in list(self.discovered.items()):
                 if other_url == url and other_id != node_id:
@@ -774,12 +781,14 @@ class Discoverer:
             found = [r for r in pool.map(self._probe, ips) if r]
         added = []
         for ping, url in found:
-            if ping["id"] in self.local.ids:
-                continue  # ourselves, reached through the host address
-            name = self.poller.add_discovered(ping["id"], str(ping.get("name") or "").strip(), url,
-                                              reserved={self.local.name})
-            if name:
-                added.append(name)
+            instance = ping.get("instance")
+            if instance == self.local.instance or (not instance and ping["id"] in self.local.ids):
+                continue  # ourselves, reached through the host address (0.2.0 peers send no instance)
+            name = str(ping.get("name") or "").strip()
+            added_name = self.poller.add_discovered(f"{ping['id']}|{name}", name, url,
+                                                    reserved={self.local.name}, instance=instance)
+            if added_name:
+                added.append(added_name)
         log.debug("Discovery: %d addresses, %d instances, %d new, %.1fs",
                   len(ips), len(found), len(added), time.monotonic() - started)
         return added
