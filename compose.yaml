@@ -29,7 +29,9 @@ services:
       # NODE_NAME: vm100          # name shown in the page (default: Docker host name)
       # STATS_INTERVAL: 15        # seconds between live samples
       # REFRESH_INTERVAL: 300     # seconds between disk scans
-      # Other StackPulse instances to show in this page (name=url, comma separated):
+      # On the host used as overview: find the other StackPulse instances on your LAN.
+      # DISCOVER: 192.168.1.0/24
+      # Or list them explicitly (name=url, comma separated):
       # PEERS: vm200=http://192.168.1.50:8095,nas=http://192.168.1.150:8095
     ports:
       - "8095:8080"

@@ -6,14 +6,16 @@
 used by each Docker Compose stack, for one or more Docker hosts.
 
 Every host runs its own StackPulse (local Docker API through a read-only socket
-proxy). One instance can list the others in PEERS and show all hosts in one page:
-peers exchange only aggregated metadata, never container environments or files.
+proxy). One instance can list the others in PEERS, or find them on its own by
+scanning the subnets in DISCOVER, and show all hosts in one page: peers exchange
+only aggregated metadata, never container environments or files.
 Standard library only.
 """
 
 import collections
 import concurrent.futures
 import http.client
+import ipaddress
 import json
 import logging
 import os
@@ -21,11 +23,12 @@ import re
 import socket
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def _env_int(name, default):
@@ -45,6 +48,11 @@ HISTORY_MINUTES = _env_int("HISTORY_MINUTES", 60)
 MIN_MANUAL_REFRESH = _env_int("MIN_MANUAL_REFRESH", 30)
 STATS_WORKERS = max(_env_int("STATS_WORKERS", 8), 1)
 PEER_TIMEOUT = _env_int("PEER_TIMEOUT", 10)
+DISCOVER = os.environ.get("DISCOVER", "")
+DISCOVER_PORT = _env_int("DISCOVER_PORT", 8095)
+DISCOVER_INTERVAL = max(_env_int("DISCOVER_INTERVAL", 300), 30)
+DISCOVER_TIMEOUT = max(_env_int("DISCOVER_TIMEOUT", 2), 1)
+DISCOVER_MAX_HOSTS = 4096
 HOSTFS = os.environ.get("HOSTFS", "/hostfs")
 LISTEN = os.environ.get("LISTEN", "0.0.0.0")
 PORT = _env_int("PORT", 8080)
@@ -119,6 +127,36 @@ def parse_peers(value):
             raise ValueError(f"PEERS entry must be an http(s) URL: {item!r}")
         peers.append((name.strip() or urlparse(url).hostname, url))
     return peers
+
+
+def parse_networks(value):
+    """'192.168.1.0/24, 10.0.0.5' -> [IPv4Network, ...], at most DISCOVER_MAX_HOSTS addresses."""
+    nets = []
+    for item in (value or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            net = ipaddress.ip_network(item, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"DISCOVER entry must be an IPv4 address or subnet: {item!r}") from exc
+        if net.version != 4:
+            raise ValueError(f"DISCOVER supports IPv4 only: {item!r}")
+        nets.append(net)
+    total = sum(net.num_addresses for net in nets)
+    if total > DISCOVER_MAX_HOSTS:
+        raise ValueError(f"DISCOVER covers {total} addresses, the limit is {DISCOVER_MAX_HOSTS} (a /20)")
+    return nets
+
+
+def network_hosts(nets):
+    """Addresses to probe: usable hosts of each subnet, without duplicates."""
+    seen = set()
+    for net in nets:
+        for ip in (net.hosts() if net.num_addresses > 2 else net):
+            if ip not in seen:
+                seen.add(ip)
+                yield ip
 
 
 # --------------------------------------------------------------------------- disk sizes
@@ -582,6 +620,7 @@ class LocalNode:
     def __init__(self):
         self.disk = DiskScanner()
         self.stats = StatsSampler()
+        self._fallback_id = uuid.uuid4().hex
 
     @property
     def name(self):
@@ -590,27 +629,79 @@ class LocalNode:
         info = self.disk.info or {}
         return info.get("Name") or "local"
 
+    @property
+    def id(self):
+        """Docker engine ID: stable across restarts. Random per process if /info is denied."""
+        return (self.disk.info or {}).get("ID") or self._fallback_id
+
+    @property
+    def ids(self):
+        """Every id this process may have answered with (before and after /info)."""
+        return {self.id, self._fallback_id}
+
     def start(self):
         threading.Thread(target=self.disk.loop, daemon=True, name="disk").start()
         threading.Thread(target=self.stats.loop, daemon=True, name="stats").start()
 
+    def ping(self):
+        return {"app": "stackpulse", "version": __version__, "id": self.id, "name": self.name}
+
     def payload(self):
         meta = {"error": self.disk.error, "updated": int(self.disk.updated) or None,
                 "duration": self.disk.duration, "refreshing": self.disk.refreshing}
-        return merge_node(self.name, self.disk.report, self.stats.snapshot(), self.stats.history(), meta)
+        return {**merge_node(self.name, self.disk.report, self.stats.snapshot(), self.stats.history(), meta),
+                "id": self.id}
 
 
 # --------------------------------------------------------------------------- peers
 
 class PeerPoller:
-    """Fetches /api/node from other StackPulse instances."""
+    """Fetches /api/node from other StackPulse instances: the PEERS list plus discovered ones."""
 
     def __init__(self, peers, interval=STATS_INTERVAL):
-        self.peers = peers
+        self.static = list(peers)
+        self.discovered = {}   # node id -> (name, url)
         self.interval = interval
         self._lock = threading.Lock()
-        self.nodes = {name: {"name": name, "url": url, "source": "peer", "reachable": None,
-                             "error": "not contacted yet"} for name, url in peers}
+        self.nodes = {name: self._placeholder(name, url) for name, url in peers}
+
+    @staticmethod
+    def _placeholder(name, url):
+        return {"name": name, "url": url, "source": "peer", "reachable": None, "error": "not contacted yet"}
+
+    @property
+    def peers(self):
+        with self._lock:
+            return self.static + sorted(self.discovered.values())
+
+    def add_discovered(self, node_id, name, url, reserved=()):
+        """Adds (or moves) a discovered instance. Returns its name, or None if already listed."""
+        host = urlparse(url).hostname
+        with self._lock:
+            static_urls = {u for _, u in self.static}
+            static_ids = {self.nodes.get(n, {}).get("id") for n, _ in self.static}
+            if url in static_urls or node_id in static_ids:
+                return None  # already in PEERS
+            for other_id, (_, other_url) in list(self.discovered.items()):
+                if other_url == url and other_id != node_id:
+                    # same address, new id: the instance restarted, or its /info became available
+                    self.discovered[node_id] = self.discovered.pop(other_id)
+                    return None
+            if node_id in self.discovered:
+                old_name, old_url = self.discovered[node_id]
+                if old_url != url:  # same Docker engine, new address (DHCP, restart)
+                    log.info("Discovered host %s moved from %s to %s", old_name, old_url, url)
+                    self.discovered[node_id] = (old_name, url)
+                    self.nodes[old_name] = {**self.nodes.get(old_name, {}), "url": url}
+                return None
+            taken = set(reserved) | {n for n, _ in self.static} | {n for n, _ in self.discovered.values()}
+            name = name or host
+            if name in taken:
+                name = f"{name} ({host})"
+            self.discovered[node_id] = (name, url)
+            self.nodes[name] = self._placeholder(name, url)
+        log.info("Discovered StackPulse host %s at %s", name, url)
+        return name
 
     def _fetch(self, peer):
         name, url = peer
@@ -632,18 +723,73 @@ class PeerPoller:
             self.nodes[name] = node
 
     def poll(self):
-        if not self.peers:
+        peers = self.peers
+        if not peers:
             return
-        with concurrent.futures.ThreadPoolExecutor(min(len(self.peers), 8)) as pool:
-            list(pool.map(self._fetch, self.peers))
+        with concurrent.futures.ThreadPoolExecutor(min(len(peers), 8)) as pool:
+            list(pool.map(self._fetch, peers))
 
     def snapshot(self):
+        peers = self.peers
         with self._lock:
-            return [self.nodes[name] for name, _ in self.peers]
+            return [self.nodes[name] for name, _ in peers if name in self.nodes]
 
     def loop(self):
         while True:
             self.poll()
+            time.sleep(self.interval)
+
+
+class Discoverer:
+    """Finds other StackPulse instances by probing DISCOVER_PORT on every address of DISCOVER.
+
+    A plain TCP scan: no broadcast or multicast, so it works from a container on a bridge network.
+    """
+
+    def __init__(self, nets, poller, local, port=DISCOVER_PORT, interval=DISCOVER_INTERVAL,
+                 timeout=DISCOVER_TIMEOUT, workers=64):
+        self.nets = nets
+        self.poller = poller
+        self.local = local       # LocalNode: its id and name are never added as peers
+        self.port = port
+        self.interval = interval
+        self.timeout = timeout
+        self.workers = workers
+
+    def _probe(self, ip):
+        url = f"http://{ip}:{self.port}"
+        try:
+            ping = http_get_json(url, "/api/ping", timeout=self.timeout)
+        except Exception:
+            return None
+        if isinstance(ping, dict) and ping.get("app") == "stackpulse" and ping.get("id"):
+            return ping, url
+        return None
+
+    def scan(self):
+        """Probes every address once. Returns the names of hosts added by this scan."""
+        started = time.monotonic()
+        ips = list(network_hosts(self.nets))
+        with concurrent.futures.ThreadPoolExecutor(min(self.workers, max(len(ips), 1))) as pool:
+            found = [r for r in pool.map(self._probe, ips) if r]
+        added = []
+        for ping, url in found:
+            if ping["id"] in self.local.ids:
+                continue  # ourselves, reached through the host address
+            name = self.poller.add_discovered(ping["id"], str(ping.get("name") or "").strip(), url,
+                                              reserved={self.local.name})
+            if name:
+                added.append(name)
+        log.debug("Discovery: %d addresses, %d instances, %d new, %.1fs",
+                  len(ips), len(found), len(added), time.monotonic() - started)
+        return added
+
+    def loop(self):
+        while True:
+            try:
+                self.scan()
+            except Exception as exc:
+                log.error("Discovery failed: %s", exc)
             time.sleep(self.interval)
 
 
@@ -684,6 +830,8 @@ def make_handler(node, poller):
                 self._json(200, {"version": __version__, "generated_at": int(time.time()),
                                  "stats_interval": STATS_INTERVAL,
                                  "nodes": [local] + poller.snapshot()})
+            elif url.path == "/api/ping":  # lightweight identity, used by discovery
+                self._json(200, node.ping())
             elif url.path == "/healthz":
                 payload = node.payload()
                 self._json(200 if payload["ok"] else 503, {"ok": payload["ok"], "error": payload["error"]})
@@ -702,11 +850,17 @@ def main():
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
                         format="%(asctime)s %(levelname)s %(message)s")
     peers = parse_peers(PEERS)
+    nets = parse_networks(DISCOVER)
     node = LocalNode()
     node.start()
     poller = PeerPoller(peers)
     if peers:
         log.info("Peers: %s", ", ".join(f"{n}={u}" for n, u in peers))
+    if nets:
+        log.info("Discovery on port %d every %ds: %s", DISCOVER_PORT, DISCOVER_INTERVAL,
+                 ", ".join(map(str, nets)))
+        threading.Thread(target=Discoverer(nets, poller, node).loop, daemon=True, name="discovery").start()
+    if peers or nets:
         threading.Thread(target=poller.loop, daemon=True, name="peers").start()
     server = ThreadingHTTPServer((LISTEN, PORT), make_handler(node, poller))
     log.info("StackPulse %s listening on %s:%d (Docker: %s)", __version__, LISTEN, PORT, DOCKER_HOST)
