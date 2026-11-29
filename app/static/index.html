@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StackPulse</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolyline points='2,18 9,18 12,8 17,26 21,13 24,18 30,18' fill='none' stroke='%23e67e22' stroke-width='3' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
+  --accent: #e67e22; --accent-soft: #fdebd9; --blue: #2f6fb5; --ok: #2e7d4f; --warn: #b54708; --bad: #c0362c;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #11151c; --panel: #181d26; --text: #e6e9ef; --muted: #98a2b3; --line: #2a313d;
+          --accent: #f28c28; --accent-soft: #3a2a1a; --blue: #6aa3e0; --ok: #5cc28a; --warn: #f0a050; --bad: #f07067; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+         padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { margin: 0; font-size: 18px; } header h1 span { color: var(--accent); }
+.meta { color: var(--muted); font-size: 13px; } .spacer { flex: 1; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+         padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+button:hover { border-color: var(--accent); } button:disabled { opacity: .55; cursor: default; }
+main { max-width: 1280px; margin: 0 auto; padding: 18px 24px 48px; }
+.banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; border: 1px solid; }
+.banner.error { border-color: var(--bad); color: var(--bad); }
+.banner.info { border-color: var(--line); color: var(--muted); background: var(--panel); }
+
+.hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.host { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer;
+        transition: border-color .15s; }
+.host:hover { border-color: var(--accent); }
+.host.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.host .top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.host .top b { font-size: 15px; } .host .top .dim { margin-left: auto; font-size: 12px; }
+.mini { display: grid; grid-template-columns: 44px 1fr 64px; align-items: center; gap: 8px; font-size: 12px; margin-top: 4px; }
+.mini .k { color: var(--muted); } .mini .v { text-align: right; font-variant-numeric: tabular-nums; }
+.mini svg { display: block; width: 100%; height: 22px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+.card .value { font-size: 21px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.card .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.card svg { display: block; width: 100%; height: 38px; margin-top: 8px; }
+.meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.card .meter { margin-top: 10px; }
+.meter > div { height: 100%; background: var(--accent); }
+.meter.warn > div { background: var(--warn); } .meter.bad > div { background: var(--bad); }
+
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 18px; overflow-x: auto; }
+section > h2 { font-size: 15px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line);
+               display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+section > h2 .count { color: var(--muted); font-weight: 400; font-size: 13px; }
+section > h2 input { margin-left: auto; font: inherit; padding: 5px 10px; border-radius: 6px;
+                     border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 200px; }
+details > summary { cursor: pointer; list-style: none; } details > summary::-webkit-details-marker { display: none; }
+details > summary h2::before { content: "▸ "; color: var(--muted); } details[open] > summary h2::before { content: "▾ "; }
+.hint { color: var(--muted); font-size: 12.5px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.hint code, .code { font-family: var(--mono); background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .4px; user-select: none; }
+th.sortable { cursor: pointer; } th.sortable:hover { color: var(--text); }
+th.sorted::after { content: " ↓"; color: var(--accent); } th.sorted.asc::after { content: " ↑"; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.dim { color: var(--muted); }
+tr.stack { cursor: pointer; } tr.stack:hover td { background: var(--accent-soft); }
+tr.stack td:first-child::before { content: "▸"; display: inline-block; width: 14px; color: var(--muted); }
+tr.stack.open td:first-child::before { content: "▾"; }
+.name { font-weight: 600; } .standalone { color: var(--muted); }
+td.spark { width: 110px; padding-top: 4px; padding-bottom: 4px; } td.spark svg { width: 100px; height: 24px; display: block; }
+.io { font-size: 12.5px; } .io span { color: var(--muted); }
+tr.detail > td { background: var(--bg); padding: 14px 16px 16px 30px; white-space: normal; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.chart { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.chart .label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+.chart svg { width: 100%; height: 56px; display: block; margin-top: 4px; }
+table.inner { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; }
+table.inner th, table.inner td { padding: 6px 10px; }
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 28px; }
+.detail-grid h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin: 0 0 6px; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; font-size: 13px; }
+.kv span:first-child { font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.kv span:last-child { font-variant-numeric: tabular-nums; color: var(--muted); flex-shrink: 0; }
+.state { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+.state.running { background: var(--ok); } .state.exited, .state.dead { background: var(--bad); }
+.empty { padding: 16px; color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12.5px; } td.mono { white-space: normal; word-break: break-all; }
+footer { color: var(--muted); font-size: 12px; text-align: center; padding: 8px; } footer a { color: var(--blue); }
+@media (max-width: 760px) { .hide-sm { display: none; } main { padding: 12px; } section > h2 input { width: 100%; margin-left: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Stack<span>Pulse</span></h1>
+  <div class="meta" id="meta">Loading…</div>
+  <div class="spacer"></div>
+  <button id="refresh" title="Rescan disk usage of the selected host now">Rescan disk</button>
+</header>
+<main>
+  <div id="banners"></div>
+  <div class="hosts" id="hosts"></div>
+  <div class="cards" id="cards"></div>
+
+  <section>
+    <h2><span id="host-title">Stacks</span> <span class="count" id="stack-count"></span>
+      <input id="filter" type="search" placeholder="Filter…"></h2>
+    <table>
+      <thead><tr id="stack-head"></tr></thead>
+      <tbody id="stack-body"><tr><td class="empty">Waiting for the first sample…</td></tr></tbody>
+    </table>
+    <div class="hint" id="stack-hint"></div>
+  </section>
+
+  <details>
+    <summary><section style="margin:0;border-radius:10px 10px 0 0"><h2>Cleanup candidates <span class="count" id="clean-count"></span></h2></section></summary>
+    <section style="border-top:0;border-radius:0 0 10px 10px">
+      <table><thead><tr><th>Unused image</th><th class="hide-sm">ID</th><th class="num">Size</th></tr></thead><tbody id="img-body"></tbody></table>
+      <div class="hint">Not used by any container: <code>docker image prune -a</code>. A stack whose containers were removed also shows its images here.</div>
+      <table><thead><tr><th>Orphan volume</th><th class="hide-sm">Former stack</th><th class="num">Size</th></tr></thead><tbody id="vol-body"></tbody></table>
+      <div class="hint">Not mounted by any container. Check the content first: <code>docker volume rm &lt;name&gt;</code> deletes the data for good.</div>
+    </section>
+  </details>
+</main>
+<footer>StackPulse <span id="version"></span> · <a href="https://github.com/HexLions/stackpulse">GitHub</a> · <a href="api/overview">JSON API</a></footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+function bytes(b) {
+  if (b === null || b === undefined) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0, v = b;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? Math.round(v) : v.toFixed(v < 10 ? 2 : 1)) + " " + u[i];
+}
+const rate = (b) => (b === null || b === undefined) ? "–" : bytes(b) + "/s";
+const pct = (v) => (v === null || v === undefined) ? "–" : (v < 10 ? v.toFixed(1) : Math.round(v)) + "%";
+function ago(ts) {
+  if (!ts) return "never";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  return s < 60 ? s + "s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
+}
+function spark(values, color = "var(--accent)", max = null) {
+  const v = (values || []).filter((x) => x !== null && x !== undefined);
+  if (v.length < 2) return `<svg viewBox="0 0 100 30" preserveAspectRatio="none"></svg>`;
+  const m = Math.max(max ?? 0, ...v, 1e-9), n = v.length - 1;
+  const pts = v.map((x, i) => `${(100 * i / n).toFixed(2)},${(29 - 27 * x / m).toFixed(2)}`).join(" ");
+  return `<svg viewBox="0 0 100 30" preserveAspectRatio="none"><polygon points="0,30 ${pts} 100,30" fill="${color}" opacity=".15"/>` +
+         `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+}
+const sumArr = (a, b) => (a || []).map((x, i) => (x || 0) + ((b || [])[i] || 0));
+
+const COLS = [
+  { key: "name", label: "Stack", get: (r) => r.name.toLowerCase() },
+  { key: "cpu", label: "CPU", num: true, get: (r) => r.live?.cpu ?? -1 },
+  { key: "mem", label: "Memory", num: true, get: (r) => r.live?.mem ?? -1 },
+  { key: "net", label: "Net ↓ / ↑", num: true, cls: "hide-sm", get: (r) => r.live ? r.live.rx + r.live.tx : -1 },
+  { key: "io", label: "Disk I/O r / w", num: true, cls: "hide-sm", get: (r) => r.live ? r.live.read + r.live.write : -1 },
+  { key: "disk", label: "Disk size", num: true, cls: "hide-sm", get: (r) => r.total_bytes ?? -1 },
+];
+let state = { data: null, sel: decodeURIComponent(location.hash.slice(1)) || null, sortKey: "mem", asc: false,
+              open: new Set(), filter: "" };
+const node = () => state.data?.nodes.find((n) => n.name === state.sel) || state.data?.nodes[0];
+
+function renderHosts() {
+  $("hosts").innerHTML = state.data.nodes.map((n) => {
+    const r = n.resources, d = n.host, h = n.history?.host;
+    const status = n.reachable === false ? "bad" : n.ok ? "ok" : n.error ? "warn" : "";
+    const memPct = r && r.mem_total ? 100 * r.mem / r.mem_total : null;
+    return `<div class="host ${n.name === node().name ? "sel" : ""}" data-name="${esc(n.name)}">
+      <div class="top"><span class="dot ${status}"></span><b>${esc(n.name)}</b>
+        <span class="dim">${r ? `${r.running} running` : n.reachable === false ? "offline" : "…"}</span></div>
+      <div class="mini"><span class="k">CPU</span>${spark(h?.cpu)}<span class="v">${pct(r?.cpu)}</span></div>
+      <div class="mini"><span class="k">RAM</span><div class="meter ${memPct >= 90 ? "bad" : memPct >= 80 ? "warn" : ""}"><div style="width:${memPct ?? 0}%"></div></div>
+        <span class="v">${r ? bytes(r.mem) : "–"}</span></div>
+      <div class="mini"><span class="k">Disk</span><div class="meter ${d?.used_percent >= 90 ? "bad" : d?.used_percent >= 80 ? "warn" : ""}"><div style="width:${d?.used_percent ?? 0}%"></div></div>
+        <span class="v">${d ? d.used_percent + "%" : "–"}</span></div>
+    </div>`;
+  }).join("");
+  document.querySelectorAll(".host").forEach((el) => el.onclick = () => {
+    state.sel = el.dataset.name; location.hash = encodeURIComponent(state.sel); state.open.clear(); render();
+  });
+}
+
+function renderCards(n) {
+  const r = n.resources, h = n.history?.host || {}, s = n.summary, cards = [];
+  const cores = n.docker?.ncpu;
+  cards.push(`<div class="card"><div class="label">CPU · containers</div><div class="value">${pct(r?.cpu)}</div>
+    <div class="sub">${cores ? `of ${cores} cores` : "of the host"} · last hour</div>${spark(h.cpu, "var(--accent)", 100)}</div>`);
+  cards.push(`<div class="card"><div class="label">Memory · containers</div><div class="value">${r ? bytes(r.mem) : "–"}</div>
+    <div class="sub">${r?.mem_total ? `of ${bytes(r.mem_total)} (${pct(100 * r.mem / r.mem_total)})` : "&nbsp;"}</div>${spark(h.mem, "var(--blue)", r?.mem_total)}</div>`);
+  cards.push(`<div class="card"><div class="label">Network</div><div class="value">${r ? rate(r.rx + r.tx) : "–"}</div>
+    <div class="sub">↓ ${rate(r?.rx)} · ↑ ${rate(r?.tx)}</div>${spark(sumArr(h.rx, h.tx), "var(--ok)")}</div>`);
+  cards.push(`<div class="card"><div class="label">Disk I/O</div><div class="value">${r ? rate(r.read + r.write) : "–"}</div>
+    <div class="sub">read ${rate(r?.read)} · write ${rate(r?.write)}</div>${spark(sumArr(h.read, h.write), "var(--warn)")}</div>`);
+  if (s) {
+    const rec = s.reclaimable_images_bytes + s.reclaimable_volumes_bytes + s.reclaimable_build_cache_bytes;
+    const d = n.host;
+    cards.push(`<div class="card"><div class="label">Disk space</div><div class="value">${d ? d.used_percent + "%" : bytes(s.images_bytes + s.volumes_bytes)}</div>
+      <div class="sub">images ${bytes(s.images_bytes)} · volumes ${bytes(s.volumes_bytes)} · reclaimable ${bytes(rec)}</div>
+      ${d ? `<div class="meter ${d.used_percent >= 90 ? "bad" : d.used_percent >= 80 ? "warn" : ""}"><div style="width:${d.used_percent}%"></div></div>` : ""}</div>`);
+  }
+  $("cards").innerHTML = cards.join("");
+}
+
+function renderHead() {
+  $("stack-head").innerHTML = COLS.map((c) =>
+    `<th class="sortable ${c.num ? "num" : ""} ${c.cls || ""} ${state.sortKey === c.key ? "sorted" + (state.asc ? " asc" : "") : ""}" data-key="${c.key}">${c.label}</th>`
+  ).join("") + `<th class="hide-sm">CPU · 1h</th>`;
+  document.querySelectorAll("#stack-head th[data-key]").forEach((th) => th.onclick = () => {
+    const k = th.dataset.key; state.asc = state.sortKey === k ? !state.asc : k === "name"; state.sortKey = k; render();
+  });
+}
+
+function detail(n, r) {
+  const h = n.history?.[r.name] || {};
+  const list = (items, label, value) => items.length
+    ? items.map((i) => `<div class="kv"><span title="${esc(label(i))}">${esc(label(i))}</span><span>${value(i)}</span></div>`).join("")
+    : `<div class="kv"><span class="dim">none</span><span></span></div>`;
+  const rows = r.containers.map((c) => { const l = c.live; return `<tr>
+      <td><span class="state ${esc(c.state)}"></span>${esc(c.name)}</td>
+      <td class="num">${pct(l?.cpu)}</td><td class="num">${l ? bytes(l.mem) : "–"}</td>
+      <td class="num hide-sm io">${l ? `${rate(l.rx)} <span>/</span> ${rate(l.tx)}` : "–"}</td>
+      <td class="num hide-sm io">${l ? `${rate(l.read)} <span>/</span> ${rate(l.write)}` : "–"}</td>
+      <td class="num hide-sm">${bytes(c.writable)}</td></tr>`; }).join("");
+  return `<div class="charts">
+      <div class="chart"><div class="label"><span>CPU · last hour</span><span>${pct(r.live?.cpu)}</span></div>${spark(h.cpu, "var(--accent)")}</div>
+      <div class="chart"><div class="label"><span>Memory</span><span>${r.live ? bytes(r.live.mem) : "–"}</span></div>${spark(h.mem, "var(--blue)")}</div>
+      <div class="chart"><div class="label"><span>Network</span><span>${r.live ? rate(r.live.rx + r.live.tx) : "–"}</span></div>${spark(sumArr(h.rx, h.tx), "var(--ok)")}</div>
+      <div class="chart"><div class="label"><span>Disk I/O</span><span>${r.live ? rate(r.live.read + r.live.write) : "–"}</span></div>${spark(sumArr(h.read, h.write), "var(--warn)")}</div>
+    </div>
+    <table class="inner"><thead><tr><th>Container</th><th class="num">CPU</th><th class="num">Memory</th>
+      <th class="num hide-sm">Net ↓ / ↑</th><th class="num hide-sm">I/O r / w</th><th class="num hide-sm">Writable</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="detail-grid">
+      <div><h3>Images · ${bytes(r.image_bytes)}</h3>${list(r.images, (i) => i.name, (i) => bytes(i.size))}</div>
+      <div><h3>Volumes · ${bytes(r.volume_bytes)}</h3>${list(r.volumes, (v) => v.name, (v) => bytes(v.size))}</div>
+      ${n.bind_sizes ? `<div><h3>Bind mounts · ${bytes(r.bind_bytes)}</h3>${list(r.binds, (b) => b.path, (b) => bytes(b.size))}</div>` : ""}
+    </div>`;
+}
+
+function renderStacks(n) {
+  const col = COLS.find((c) => c.key === state.sortKey), f = state.filter.toLowerCase();
+  const rows = n.stacks.filter((r) => !f || r.name.toLowerCase().includes(f) || r.containers.some((c) => c.name.toLowerCase().includes(f)));
+  rows.sort((a, b) => { const x = col.get(a), y = col.get(b); return (x < y ? -1 : x > y ? 1 : 0) * (state.asc ? 1 : -1); });
+  const total = n.stacks.reduce((a, r) => a + r.containers.length, 0);
+  $("host-title").textContent = `Stacks on ${n.name}`;
+  $("stack-count").textContent = `${n.stacks.length} stacks · ${total} containers`;
+  const span = COLS.length + 1;
+  $("stack-body").innerHTML = rows.length ? rows.map((r) => {
+    const open = state.open.has(r.name), l = r.live, h = n.history?.[r.name];
+    const name = r.standalone ? `<span class="standalone">${esc(r.name)}</span>` : `<span class="name">${esc(r.name)}</span>`;
+    return `<tr class="stack ${open ? "open" : ""}" data-name="${esc(r.name)}">
+      <td>${name} <span class="dim">${r.running}/${r.containers.length}</span></td>
+      <td class="num">${pct(l?.cpu)}</td>
+      <td class="num">${l ? bytes(l.mem) : "–"}</td>
+      <td class="num hide-sm io">${l ? `${rate(l.rx)} <span>/</span> ${rate(l.tx)}` : "–"}</td>
+      <td class="num hide-sm io">${l ? `${rate(l.read)} <span>/</span> ${rate(l.write)}` : "–"}</td>
+      <td class="num hide-sm"><b>${bytes(r.total_bytes)}</b></td>
+      <td class="spark hide-sm">${spark(h?.cpu)}</td>
+    </tr>${open ? `<tr class="detail"><td colspan="${span}">${detail(n, r)}</td></tr>` : ""}`;
+  }).join("") : `<tr><td class="empty" colspan="${span}">${n.stacks.length ? "No stacks match." : "No data yet."}</td></tr>`;
+  document.querySelectorAll("tr.stack").forEach((tr) => tr.onclick = () => {
+    const k = tr.dataset.name; state.open.has(k) ? state.open.delete(k) : state.open.add(k); render();
+  });
+  const notes = ["CPU is the share of the whole host. Memory excludes the page cache, like <code>docker stats</code>.",
+                 "Containers with <code>network_mode: host</code> show no network traffic.",
+                 "Disk size: an image shared by several stacks is counted in each of them."];
+  if (n.docker?.containerd_store) notes.push("With the containerd image store, images also keep their compressed layers on disk, so real usage is higher.");
+  if (!n.bind_sizes) notes.push("Bind-mount sizes are off on this host (mount <code>/:/hostfs:ro</code> to enable them).");
+  $("stack-hint").innerHTML = notes.join(" ");
+}
+
+function renderCleanup(n) {
+  const s = n.summary;
+  $("clean-count").textContent = s ? `${n.unused_images.length} images · ${n.orphan_volumes.length} volumes · ${bytes(s.reclaimable_images_bytes + s.reclaimable_volumes_bytes)}` : "";
+  $("img-body").innerHTML = n.unused_images.length ? n.unused_images.map((i) =>
+    `<tr><td class="mono">${esc(i.name)}</td><td class="mono dim hide-sm">${esc(i.id)}</td><td class="num">${bytes(i.size)}</td></tr>`).join("")
+    : `<tr><td class="empty" colspan="3">No unused images.</td></tr>`;
+  $("vol-body").innerHTML = n.orphan_volumes.length ? n.orphan_volumes.map((v) =>
+    `<tr><td class="mono">${esc(v.name)}</td><td class="dim hide-sm">${esc(v.stack || "–")}</td><td class="num">${bytes(v.size)}</td></tr>`).join("")
+    : `<tr><td class="empty" colspan="3">No orphan volumes.</td></tr>`;
+}
+
+function render() {
+  if (!state.data) return;
+  const n = node(); state.sel = n.name;
+  const b = [];
+  if (n.error) b.push(`<div class="banner error">${esc(n.name)}: ${esc(n.error)}</div>`);
+  if (n.reachable !== false && !n.resources && !n.error) b.push(`<div class="banner info">Collecting the first samples… live values appear after ${n.stats_interval || 15}s, disk sizes after the first scan.</div>`);
+  $("banners").innerHTML = b.join("");
+  const dk = n.docker ? ` · Docker ${esc(n.docker.version)}` : "";
+  $("meta").innerHTML = `${esc(n.name)}: live ${ago(n.stats_updated)} · disk scan ${ago(n.disk_updated)}${n.disk_refreshing ? " (running…)" : ""}${dk}`;
+  $("version").textContent = "v" + state.data.version;
+  $("refresh").disabled = n.source !== "local" || !!n.disk_refreshing;
+  $("refresh").title = n.source === "local" ? "Rescan disk usage now" : "Open this host's own page to rescan it";
+  renderHosts(); renderCards(n); renderHead(); renderStacks(n); renderCleanup(n);
+}
+
+let timer = null;
+async function load(refresh = false) {
+  clearTimeout(timer);
+  try {
+    const res = await fetch("api/overview" + (refresh ? "?refresh=1" : ""), { cache: "no-store" });
+    state.data = await res.json(); render();
+  } catch (e) {
+    $("banners").innerHTML = `<div class="banner error">Cannot reach StackPulse: ${esc(e.message)}</div>`;
+  }
+  const n = state.data && node();
+  const busy = !n || !n.resources || n.disk_refreshing || refresh;
+  timer = setTimeout(() => load(), busy ? 3000 : (state.data?.stats_interval || 15) * 1000);
+}
+$("refresh").onclick = () => { $("refresh").disabled = true; load(true); };
+$("filter").oninput = (e) => { state.filter = e.target.value; render(); };
+load();
+</script>
+</body>
+</html>

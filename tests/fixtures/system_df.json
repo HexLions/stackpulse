@@ -1,0 +1,46 @@
+{
+  "LayersSize": 19404000000,
+  "Images": [
+    {"Id": "sha256:aaa1111111111111111111111111111111111111111111111111111111111111", "RepoTags": ["ghcr.io/open-webui/open-webui:main"], "RepoDigests": [], "Size": 1600000000, "SharedSize": -1, "Containers": 1, "Created": 1764000000},
+    {"Id": "sha256:bbb2222222222222222222222222222222222222222222222222222222222222", "RepoTags": ["fireflyiii/core:latest"], "RepoDigests": [], "Size": 420000000, "SharedSize": -1, "Containers": 1, "Created": 1764000000},
+    {"Id": "sha256:ccc3333333333333333333333333333333333333333333333333333333333333", "RepoTags": ["mariadb:lts"], "RepoDigests": [], "Size": 240000000, "SharedSize": -1, "Containers": 1, "Created": 1764000000},
+    {"Id": "sha256:ddd4444444444444444444444444444444444444444444444444444444444444", "RepoTags": ["ghcr.io/home-assistant/home-assistant:stable"], "RepoDigests": [], "Size": 642700000, "SharedSize": -1, "Containers": 1, "Created": 1764000000},
+    {"Id": "sha256:eee5555555555555555555555555555555555555555555555555555555555555", "RepoTags": ["portainer/portainer-ce:lts"], "RepoDigests": [], "Size": 42900000, "SharedSize": -1, "Containers": 1, "Created": 1764000000},
+    {"Id": "sha256:fff6666666666666666666666666666666666666666666666666666666666666", "RepoTags": ["<none>:<none>"], "RepoDigests": ["ghcr.io/hexlions/racktemp@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"], "Size": 310000000, "SharedSize": -1, "Containers": 0, "Created": 1763000000},
+    {"Id": "sha256:9999999999999999999999999999999999999999999999999999999999999999", "RepoTags": ["lscr.io/linuxserver/webtop:debian-xfce"], "RepoDigests": [], "Size": 2100000000, "SharedSize": -1, "Containers": 0, "Created": 1762000000}
+  ],
+  "Containers": [
+    {"Id": "c1", "Names": ["/open-webui"], "Image": "ghcr.io/open-webui/open-webui:main", "ImageID": "sha256:aaa1111111111111111111111111111111111111111111111111111111111111", "State": "running", "SizeRw": 56300000,
+     "Labels": {"com.docker.compose.project": "open-webui"},
+     "Mounts": [{"Type": "volume", "Name": "open-webui_open-webui_data", "Source": "/var/lib/docker/volumes/open-webui_open-webui_data/_data", "Destination": "/app/backend/data"}]},
+    {"Id": "c2", "Names": ["/firefly-app-1"], "Image": "fireflyiii/core:latest", "ImageID": "sha256:bbb2222222222222222222222222222222222222222222222222222222222222", "State": "running", "SizeRw": 4400000,
+     "Labels": {"com.docker.compose.project": "firefly"},
+     "Mounts": [{"Type": "volume", "Name": "firefly_upload", "Source": "/var/lib/docker/volumes/firefly_upload/_data", "Destination": "/var/www/html/storage/upload"}]},
+    {"Id": "c3", "Names": ["/firefly-db-1"], "Image": "mariadb:lts", "ImageID": "sha256:ccc3333333333333333333333333333333333333333333333333333333333333", "State": "exited", "SizeRw": 2000,
+     "Labels": {"com.docker.compose.project": "firefly"},
+     "Mounts": [{"Type": "volume", "Name": "firefly_db", "Source": "/var/lib/docker/volumes/firefly_db/_data", "Destination": "/var/lib/mysql"}]},
+    {"Id": "c4", "Names": ["/homeassistant"], "Image": "ghcr.io/home-assistant/home-assistant:stable", "ImageID": "sha256:ddd4444444444444444444444444444444444444444444444444444444444444", "State": "running", "SizeRw": 49200000,
+     "Labels": {"com.docker.compose.project": "homeassistant"},
+     "Mounts": [
+       {"Type": "bind", "Source": "/opt/homeassistant/config", "Destination": "/config"},
+       {"Type": "bind", "Source": "/etc/localtime", "Destination": "/etc/localtime"},
+       {"Type": "bind", "Source": "/run/dbus", "Destination": "/run/dbus"}]},
+    {"Id": "c5", "Names": ["/portainer"], "Image": "portainer/portainer-ce:lts", "ImageID": "sha256:eee5555555555555555555555555555555555555555555555555555555555555", "State": "running", "SizeRw": 16000,
+     "Labels": {},
+     "Mounts": [
+       {"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock"},
+       {"Type": "volume", "Name": "portainer_data", "Source": "/var/lib/docker/volumes/portainer_data/_data", "Destination": "/data"}]}
+  ],
+  "Volumes": [
+    {"Name": "open-webui_open-webui_data", "Labels": {"com.docker.compose.project": "open-webui"}, "UsageData": {"Size": 1100000000, "RefCount": 1}},
+    {"Name": "firefly_upload", "Labels": {"com.docker.compose.project": "firefly"}, "UsageData": {"Size": 20000000, "RefCount": 1}},
+    {"Name": "firefly_db", "Labels": {"com.docker.compose.project": "firefly"}, "UsageData": {"Size": 150200000, "RefCount": 1}},
+    {"Name": "portainer_data", "Labels": null, "UsageData": {"Size": 1100000, "RefCount": 1}},
+    {"Name": "beszel_data", "Labels": {"com.docker.compose.project": "beszel"}, "UsageData": {"Size": 8400000, "RefCount": 0}},
+    {"Name": "uncomputed", "Labels": null, "UsageData": {"Size": -1, "RefCount": 0}}
+  ],
+  "BuildCache": [
+    {"ID": "b1", "Size": 50000000, "InUse": false},
+    {"ID": "b2", "Size": 10000000, "InUse": true}
+  ]
+}

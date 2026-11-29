@@ -1,0 +1,47 @@
+# StackPulse - deploy as a Portainer stack or with `docker compose up -d`, on every Docker host.
+# StackPulse never touches the Docker socket directly: a read-only socket proxy on an
+# internal network exposes only the GET endpoints it needs.
+services:
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: stackpulse-socket-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1  # list containers and read their stats
+      SYSTEM: 1      # /system/df (disk usage)
+      INFO: 1        # /info (host name, CPUs, memory, Docker version)
+      EVENTS: 0
+      POST: 0        # read-only
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - socket
+
+  stackpulse:
+    image: ghcr.io/hexlions/stackpulse:latest
+    container_name: stackpulse
+    restart: unless-stopped
+    depends_on:
+      - socket-proxy
+    environment:
+      DOCKER_HOST: tcp://socket-proxy:2375
+      TZ: Europe/Rome
+      # NODE_NAME: vm100          # name shown in the page (default: Docker host name)
+      # STATS_INTERVAL: 15        # seconds between live samples
+      # REFRESH_INTERVAL: 300     # seconds between disk scans
+      # Other StackPulse instances to show in this page (name=url, comma separated):
+      # PEERS: vm200=http://192.168.1.50:8095,nas=http://192.168.1.150:8095
+    ports:
+      - "8095:8080"
+    networks:
+      - socket
+      - default
+    # Optional: bind-mount sizes and host disk usage.
+    # Mounts the host root read-only and runs as root so it can read every directory.
+    # user: "0:0"
+    # volumes:
+    #   - /:/hostfs:ro
+
+networks:
+  socket:
+    internal: true   # the proxy is reachable only by StackPulse
